@@ -54,6 +54,36 @@ namespace DevExtreme.AspNet.Data {
             return new DataSourceLoaderImpl<T>(source, options, ct, sync).LoadAsync();
         }
 
+#if NET8_0_OR_GREATER
+        public static IEnumerable<T> Stream<T>(IEnumerable<T> source, DataSourceLoadOptionsBase options) {
+            return Stream(source.AsQueryable(), options);
+        }
+
+        public static IEnumerable<T> Stream<T>(IQueryable<T> source, DataSourceLoadOptionsBase options) {
+            var asyncEnumerator = StreamAsync<T>(source, options, CancellationToken.None, true)
+                .GetAsyncEnumerator();
+
+            try
+            {
+                while (asyncEnumerator.MoveNextAsync().GetAwaiter().GetResult())
+                {
+                    yield return asyncEnumerator.Current;
+                }
+            }
+            finally
+            {
+                asyncEnumerator.DisposeAsync().GetAwaiter().GetResult();
+            }
+        }
+
+        public static IAsyncEnumerable<T> StreamAsync<T>(IQueryable<T> source, DataSourceLoadOptionsBase options, CancellationToken cancellationToken = default(CancellationToken)) {
+            return StreamAsync(source , options, cancellationToken, false);
+        }
+
+        static IAsyncEnumerable<T> StreamAsync<T>(IQueryable<T> source, DataSourceLoadOptionsBase options, CancellationToken ct, bool sync) {
+            return new DataSourceLoaderImpl<T>(source , options, ct, sync).StreamAsync();
+        }
+#endif
     }
 
 }

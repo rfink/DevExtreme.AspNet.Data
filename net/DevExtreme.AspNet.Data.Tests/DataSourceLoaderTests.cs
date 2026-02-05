@@ -255,6 +255,24 @@ namespace DevExtreme.AspNet.Data.Tests {
             Assert.Equal(2, result.groupCount);
         }
 
+#if NET6_0_OR_GREATER
+        [Fact]
+        public void Stream() {
+            var data = Enumerable.Range(1, 10);
+            var loadOptions = new SampleLoadOptions {
+                Skip = 2,
+                Take = 5,
+                Sort = new[] {
+                    new SortingInfo { Selector = "this", Desc = true }
+                }
+            };
+            var result = DataSourceLoader
+                .Stream(data.AsQueryable(), loadOptions)
+                .ToArray();
+            Assert.Equal(new[] { 8, 7, 6, 5, 4 }, result.ToArray());
+        }
+#endif
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

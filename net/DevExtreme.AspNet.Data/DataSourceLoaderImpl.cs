@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Dynamic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -118,6 +119,69 @@ namespace DevExtreme.AspNet.Data {
 
             return result;
         }
+
+#if NET8_0_OR_GREATER
+        public IAsyncEnumerable<S> StreamAsync() {
+            // Guardrails: streaming only makes sense for the "flat data" path.
+            // Grouping/summaries/remote grouping all require buffering or extra result shapes.
+            if(Context.IsCountQuery || Context.IsSummaryQuery)
+                throw new InvalidOperationException("Streaming is not supported for count/summary queries.");
+
+            if(Context.HasGroups || Context.UseRemoteGrouping || Context.HasSummary || Context.HasTotalSummary || Context.RequireGroupCount)
+                throw new InvalidOperationException("Streaming is supported only for flat data loads (no grouping/summaries/remote grouping).");
+
+            if(Context.HasAnySelect)
+                throw new InvalidOperationException("Streaming is not supported when Select is used (Context.HasAnySelect).");
+
+            // In the original code, deferPaging is only needed because grouping/summaries may happen in memory.
+            // Since we disallow those, paging can be applied in the query.
+            var deferPaging = false;
+
+            Expression loadExpr;
+
+            // Preserve PaginateViaPrimaryKey behavior (it uses a 2-step query).
+            if(!deferPaging && Context.PaginateViaPrimaryKey && Context.Take > 0) {
+                if(!Context.HasPrimaryKey) {
+                    throw new InvalidOperationException(nameof(DataSourceLoadOptionsBase.PaginateViaPrimaryKey)
+                        + " requires a primary key."
+                        + " Specify it via the " + nameof(DataSourceLoadOptionsBase.PrimaryKey) + " property.");
+                }
+
+                // 1) Query only keys for the requested page (materialized list of keys).
+                var loadKeysExpr = CreateBuilder().BuildLoadExpr(true, selectOverride: Context.PrimaryKey);
+                var keyTuples = ExecExprAnonAsync(loadKeysExpr).GetAwaiter().GetResult();
+
+                // 2) Query the full rows filtered by those keys (no paging needed now).
+                loadExpr = CreateBuilder().BuildLoadExpr(false, filterOverride: FilterFromKeys(keyTuples));
+            } else {
+                // Normal: query with paging applied.
+                loadExpr = CreateBuilder().BuildLoadExpr(true);
+            }
+
+            // Build IQueryable<S> from the expression
+            var query = Source.Provider.CreateQuery<S>(loadExpr);
+
+            // If provider supports async streaming, return it.
+            // EF Core IQueryable<T> implements IAsyncEnumerable<T>.
+            if(query is IAsyncEnumerable<S> asyncEnumerable)
+                return asyncEnumerable;
+
+            // Fallback: wrap sync enumeration into IAsyncEnumerable
+            return WrapSync(query);
+        }
+
+        static async IAsyncEnumerable<S> WrapSync(IEnumerable<S> items,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default) {
+
+            foreach(var item in items) {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return item;
+
+                // Cooperative yield so large exports don't hog the thread.
+                await Task.Yield();
+            }
+        }
+#endif
 
         async Task<LoadResult> LoadAggregatesOnlyAsync() {
             var result = new LoadResult();
